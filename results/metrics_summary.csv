@@ -1,0 +1,4 @@
+method,frames,valid_pixels,MAE_m,RMSE_m,Median_err_m,AbsRel,Delta_1.25
+unidepth,258,265496690,0.18,0.2886,0.098,0.0709,0.9376
+depth_pro,258,265496690,0.3122,0.4438,0.214,0.1155,0.8901
+depth_anything,258,265496690,2.1199,2.2171,1.987,0.8051,0.0

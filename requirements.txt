@@ -1,0 +1,21 @@
+# Podstawowe obliczenia i obsługa danych
+numpy>=1.26.0
+scipy>=1.11.0
+PyYAML>=6.0
+pandas>=2.1.0
+tqdm>=4.66.0
+
+# Przetwarzanie obrazów i map głębi (.tiff)
+opencv-python>=4.9.0
+tifffile>=2024.2.12
+
+# Inferencja sieci neuronowych ONNX
+# UWAGA: Jeśli masz kartę NVIDIA z CUDA, zamień poniższą linię na: onnxruntime-gpu>=1.17.0
+onnxruntime>=1.17.0
+
+# Wizualizacja i wykresy ECDF
+matplotlib>=3.8.0
+
+# Chmury punktów (.las / .ply) i fuzja TSDF (dla reszty zespołu)
+open3d>=0.18.0
+laspy>=2.5.0

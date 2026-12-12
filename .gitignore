@@ -1,0 +1,42 @@
+# Środowisko wirtualne i pliki Pythona
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Ciężkie katalogi projektu (dane, modele, wyniki pośrednie)
+data/
+models/
+outputs/
+
+# Dodatkowe zabezpieczenie przed dużymi plikami (gdyby trafiły luzem do repo)
+*.onnx
+*.onnx_data
+*.pt
+*.pth
+*.ckpt
+*.tif
+*.tiff
+*.las
+*.laz
+*.ply
+*.obj
+*.pcd
+*.npy
+*.npz
+*.zip
+*.tar
+*.gz
+*.7z
+
+# Edytory i system (Windows / VS Code / PyCharm)
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+Desktop.ini
+.DS_Store

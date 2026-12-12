@@ -1,0 +1,61 @@
+# Konfiguracja projektu: estymacja map głębi
+
+paths:
+  images_root: "data/images"                  
+  gt_poses_root: "data/poses"                    
+  gt_depth_root: "data/gt_depth_maps"        
+  gt_point_cloud: "data/gt_point_cloud/ground_truth_point_cloud.las"
+  camera_params: "data/03_camera_data_for_stereorectified_images.yaml"
+  models_dir: "models"
+  outputs_depth_dir: "outputs/depth_maps"
+  outputs_clouds_dir: "outputs/point_clouds"
+  outputs_meshes_dir: "outputs/meshes"
+  results_dir: "results"
+
+# Sekwencje do przetworzenia
+sequences:
+  - "2026_04_07-14_05_46"
+  - "2026_04_07-14_24_22"
+  - "2026_04_07-14_24_55"
+  - "2026_04_07-14_27_44"
+
+# Konwencja nazw plików w folderach sekwencji
+file_patterns:
+  left_prefix: "left_"
+  right_prefix: "right_"
+  image_ext: ".png"
+  gt_depth_ext: ".tif"
+
+# Modele ONNX rekomendowane do testów
+models:
+  unidepth: "unidepthv2.onnx"
+  depth_pro: "model_fp16.onnx"
+  depth_anything: "depth_anything_v2_vitl_indoor_dynamic.onnx"
+  metric3d: "metric3d_convnext_large.onnx"
+
+# Parametry inferencji
+inference:
+  use_gpu: true
+  output_format: "tiff"
+  roi_rows: [34, 918]
+  roi_cols: [88, 1270]
+
+# Parametry ewaluacji map głębi
+evaluation:
+  min_depth_m: 0.4
+  max_depth_m: 7.0
+  ecdf_max_error_m: 0.30
+  methods:
+    - "unidepth"
+    - "depth_pro"
+    - "depth_anything"
+    - "sgbm"
+    - "unidepth_corrected"
+
+# Parametry TSDF
+tsdf:
+  depth_scale: 1.0
+  depth_trunc: 7.0
+  min_depth: 0.4
+  voxel_length: 0.02
+  sdf_trunc: 0.08
