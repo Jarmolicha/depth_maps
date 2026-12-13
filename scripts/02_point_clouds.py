@@ -1,8 +1,3 @@
-"""Generowanie chmur punktów (.ply) z map głębi w układzie kamery.
-
-Przykład:
-    python scripts/02_point_clouds.py --method unidepth --limit 5
-"""
 import argparse
 import sys
 from pathlib import Path
