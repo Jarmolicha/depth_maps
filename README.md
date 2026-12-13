@@ -163,16 +163,18 @@ Współczynniki korekcji (`scope=frame`) liczone są wyłącznie względem SGBM;
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | `unidepth` | 258 | 265 496 690 | 0,1800 | 0,2886 | 0,098 | 0,0709 | 93,76% |
 | **`unidepth_corr`** | 258 | 265 496 690 | **0,0463** | **0,0770** | 0,031 | 0,0189 | **99,82%** |
+| `depth_pro` | 258 | 265 496 690 | 0,3122 | 0,4438 | 0,214 | 0,1155 | 89,01% |
+| **`depth_pro_corr`** | 258 | 265 496 690 | **0,0689** | **0,1275** | 0,042 | 0,0291 | **97,90%** |
 | `depth_anything` | 258 | 265 496 690 | 2,1199 | 2,2171 | 1,987 | 0,8051 | 0,00% |
 | **`depth_anything_corr`** | 258 | 265 496 690 | **0,0628** | **0,0926** | 0,044 | 0,0252 | **99,82%** |
 | `sgbm` (część pikseli) | 258 | 102 905 124 | 0,0504 | 0,1173 | 0,018 | 0,0167 | 99,58% |
 
 Wnioski:
 
-1. **Liniowa korekcja skali względem SGBM bardzo poprawia sieci.** MAE UniDepth spada z `0,180 m` do `0,046 m` (ok. 74%), a Depth Anything z `2,12 m` do `0,063 m` (ok. 97%); mediana błędu Depth Anything z `1,99 m` do `4,4 cm`, a $\delta < 1.25$ rośnie z 0% do 99,8%. To potwierdza, że błąd Depth Anything wynika głównie ze skali (typowe `slope` ≈ 0,58–0,62, czyli zawyżenie ok. 1,7×), a nie z geometrii sceny. Dla UniDepth `slope` jest bliski 1 (0,86–1,00 w zależności od sekwencji), więc poprawa jest mniejsza, ale nadal wyraźna.
-2. **SGBM jest bardzo dokładny tam, gdzie ma dane** (mediana błędu `1,8 cm`), ale pokrywa tylko ok. 39% pikseli ocenianych dla sieci (brak dopasowania na teksturach jednorodnych i w lewym pasie obrazu bez odpowiednika w prawym zdjęciu). Skorygowane sieci dają głębię w każdym pikselu, mają niższe RMSE niż SGBM (`0,077 m` i `0,093 m` wobec `0,117 m`), a ich ogon rozkładu błędu jest lżejszy; SGBM jest lepszy w zakresie najmniejszych błędów (krzywe ECDF przecinają się przy ok. 6–7 cm dla `unidepth_corr`).
+1. **Liniowa korekcja skali względem SGBM bardzo poprawia sieci.** MAE UniDepth spada z `0,180 m` do `0,046 m` (ok. 74%), Depth Pro z `0,312 m` do `0,069 m` (ok. 78%; mediana błędu z `21,4 cm` do `4,2 cm`, a $\delta < 1.25$ rośnie z 89,01% do 97,90%), a Depth Anything z `2,12 m` do `0,063 m` (ok. 97%); mediana błędu Depth Anything z `1,99 m` do `4,4 cm`, a $\delta < 1.25$ rośnie z 0% do 99,8%. To potwierdza, że błąd Depth Anything wynika głównie ze skali (typowe `slope` ≈ 0,58–0,62, czyli zawyżenie ok. 1,7×), a nie z geometrii sceny. Dla UniDepth `slope` jest bliski 1 (0,86–1,00 w zależności od sekwencji), więc poprawa jest mniejsza, ale nadal wyraźna. Dla Depth Pro mediany `slope` w sekwencjach wynoszą 0,86–1,03, a w pojedynczych klatkach 0,64–1,21.
+2. **SGBM jest bardzo dokładny tam, gdzie ma dane** (mediana błędu `1,8 cm`), ale pokrywa tylko ok. 39% pikseli ocenianych dla sieci (brak dopasowania na teksturach jednorodnych i w lewym pasie obrazu bez odpowiednika w prawym zdjęciu). Skorygowane sieci dają głębię w każdym pikselu. `unidepth_corr` i `depth_anything_corr` mają niższe RMSE niż SGBM (`0,077 m` i `0,093 m` wobec `0,117 m`), a ich ogon rozkładu błędu jest lżejszy; `depth_pro_corr` ma RMSE nieco wyższe (`0,128 m`). SGBM jest lepszy w zakresie najmniejszych błędów (krzywe ECDF przecinają się przy ok. 6–7 cm dla `unidepth_corr`).
 3. **Uwaga do porównań:** metryki `sgbm` liczone są na mniejszym zbiorze pikseli niż metryki sieci, więc nie należy porównywać ich wprost. Skorygowane sieci są oceniane także w pikselach, w których SGBM nie ma głębi (tam korekcja jest ekstrapolacją dopasowanego modelu liniowego).
-4. Wyniki dla `depth_pro_corr` zostaną dodane po policzeniu korekcji dla pełnego zestawu map Depth Pro (surowy Depth Pro: patrz tabela wyżej).
+4. **Kolejność po korekcji:** `unidepth_corr` (MAE `4,6 cm`) jest najlepszy, następnie `depth_anything_corr` (`6,3 cm`) i `depth_pro_corr` (`6,9 cm`). Po korekcji wszystkie trzy sieci mają MAE poniżej 7 cm i $\delta < 1.25$ co najmniej 97,9%, więc różnice między nimi są znacznie mniejsze niż przed korekcją (MAE od `0,18 m` do `2,12 m`).
 
 ---
 
