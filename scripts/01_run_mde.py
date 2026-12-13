@@ -1,5 +1,6 @@
 import argparse
 import sys
+import time
 from pathlib import Path
 
 import cv2
@@ -60,7 +61,14 @@ def main() -> None:
     parser.add_argument("--model", default="unidepth")
     parser.add_argument("--seq", default=None, help="Opcjonalnie: nazwa jednej sekwencji")
     parser.add_argument("--limit", type=int, default=None, help="Maks. liczba zdjęć na sekwencję")
+    parser.add_argument("--frame-step", type=int, default=1,
+                        help="Licz co N-tą klatkę każdej sekwencji (np. 5 = klatki 0,5,10,...); stosowane przed --skip-existing i --limit")
+    parser.add_argument("--skip-existing", action="store_true",
+                        help="Pomiń klatki, dla których mapa głębi już istnieje (wznawianie przerwanej pracy)")
+    parser.add_argument("--max-seconds", type=float, default=None,
+                        help="Zakończ po tylu sekundach (po dokończeniu bieżącej klatki)")
     args = parser.parse_args()
+    started = time.time()
 
     cfg = load_config(args.config)
     model_path = Path(cfg["paths"]["models_dir"]) / cfg["models"][args.model]
@@ -92,11 +100,18 @@ def main() -> None:
         img_dir = Path(cfg["paths"]["images_root"]) / seq
         out_dir = Path(cfg["paths"]["outputs_depth_dir"]) / args.model / seq
         images = get_left_images(img_dir, prefix=fp["left_prefix"], ext=fp["image_ext"])
+        if args.frame_step and args.frame_step > 1:
+            images = images[:: args.frame_step]
+        if args.skip_existing:
+            images = [p for p in images if not (out_dir / f"{p.stem}.tiff").exists()]
         if args.limit:
             images = images[: args.limit]
 
         print(f"\nSekwencja {seq}: {len(images)} zdjęć")
         for idx, img_path in enumerate(tqdm(images, desc=f"{args.model}/{seq}")):
+            if args.max_seconds and time.time() - started > args.max_seconds:
+                print(f"Limit czasu {args.max_seconds:.0f} s - kończę (uruchom ponownie z --skip-existing)")
+                return
             img_bgr = cv2.imread(str(img_path), cv2.IMREAD_COLOR)
             if img_bgr is None:
                 print(f"[POMINIĘTO] Nie można wczytać: {img_path}")

@@ -11,13 +11,19 @@ depth_maps/
 ├── requirements.txt             # Zależności Pythona (bazowo CPU ONNX Runtime)
 ├── src/
 │   ├── io_utils.py              # Wczytywanie YAML, parowanie timestampów, zapis/odczyt TIFF float32
-│   └── geometry.py              # Parametry kamery, mapa głębi -> chmura punktów, zapis PLY
+│   ├── geometry.py              # Parametry kamery, mapa głębi -> chmura punktów, zapis PLY
+│   ├── stereo.py                # Parametry stereo (baza), SGBM (OpenCV), paralaksa -> głębia
+│   └── scale.py                 # Odporne dopasowanie liniowe i korekcja skali map głębi
 ├── scripts/
 │   ├── 01_run_mde.py            # Inferencja modeli ONNX (UniDepth, Depth Pro, Depth Anything V2)
 │   ├── 02_point_clouds.py       # Generowanie chmur punktów (.ply) z map głębi
+│   ├── 03_sgbm.py               # Mapy głębi metodą SGBM z pary stereo (referencja do korekcji)
+│   ├── 04_scale_correction.py   # Liniowa korekcja skali map z sieci na podstawie SGBM
 │   └── 06_evaluate_depth.py     # Ewaluacja względem GT i generowanie wykresu ECDF
+├── tests/                       # Testy jednostkowe SGBM i korekcji skali (pytest)
 ├── results/
 │   ├── metrics_summary.csv      # Zbiorcza tabela metryk
+│   ├── scale_correction_coefficients.csv  # Współczynniki korekcji skali (slope, intercept) dla klatek
 │   └── figures/
 │       └── ecdf_depth_error.png # Wykres ECDF błędu głębi
 ├── data/                        # [poza Git] Obrazy stereo, pozy, GT depth, chmura GT, camera_params.yaml
@@ -46,6 +52,7 @@ Domyślny `requirements.txt` instaluje wersję CPU. Aby uruchomić inferencję n
   pip uninstall -y onnxruntime
   pip install "onnxruntime-gpu[cuda,cudnn]"
   ```
+  Uwaga: pakiety z CUDA 13 nie obsługują starszych kart (np. NVIDIA Quadro P3200, architektura Pascal). Model Depth Pro (fp16) nie uruchomił się na takiej karcie ani z CUDA 13, ani z CUDA 12 + cuDNN 9 (błąd `CUDNN_STATUS_EXECUTION_FAILED`), więc tam należy liczyć na CPU.
 
 ### 3. Przygotowanie danych i modeli
 Pliki danych oraz wagi `.onnx` są wykluczone z Gita (`.gitignore`). Umieść je lokalnie zgodnie ze ścieżkami z `config.yaml`:
@@ -59,6 +66,7 @@ python scripts/01_run_mde.py --model unidepth
 python scripts/01_run_mde.py --model depth_pro
 python scripts/01_run_mde.py --model depth_anything
 ```
+Dodatkowe flagi `01_run_mde.py`: `--frame-step N` (licz co N-tą klatkę każdej sekwencji; stosowane przed pozostałymi filtrami), `--skip-existing` (pomiń klatki, dla których mapa już istnieje – wznawianie przerwanej pracy) oraz `--max-seconds S` (zakończ po S sekundach, po dokończeniu bieżącej klatki). Depth Pro jest najcięższą siecią: na CPU ok. 75 s na klatkę (ok. 11 GB RAM), dlatego do ewaluacji można go policzyć na podzbiorze klatek, np. `--frame-step 5`.
 
 Generowanie chmur punktów z map głębi wybranej metody (wynik w `outputs/point_clouds/<metoda>/<sekwencja>/*.ply`):
 ```bash
@@ -67,10 +75,24 @@ python scripts/02_point_clouds.py --method depth_pro --seq 2026_04_07-14_05_46 -
 ```
 Przydatne flagi: `--frame-step N` (co N-ta klatka), `--pixel-step N` (rozrzedzenie chmury), `--no-color`. Parametry kamery są czytane z pliku wskazanego w `paths.camera_params`; w razie potrzeby można je podać ręcznie: `--fx --fy --cx --cy`.
 
+Mapy głębi metodą SGBM z pary stereo (wynik w `outputs/depth_maps/sgbm/<sekwencja>/`):
+```bash
+python scripts/03_sgbm.py
+python scripts/03_sgbm.py --seq 2026_04_07-14_05_46 --limit 5   # szybki test
+```
+Ogniskowa i baza stereo są czytane z pliku `paths.camera_params`; w razie potrzeby można je podać ręcznie: `--fx <piksele> --baseline <metry>`. Parametry SGBM są w sekcji `sgbm` w `config.yaml` (`--mode hh` włącza wolniejszy, dokładniejszy tryb).
+
+Liniowa korekcja skali map z sieci na podstawie SGBM (wynik w `outputs/depth_maps/<metoda>_corr/`, współczynniki w `results/scale_correction_coefficients.csv`):
+```bash
+python scripts/04_scale_correction.py
+python scripts/04_scale_correction.py --method depth_anything --scope sequence
+```
+
 Ewaluacja wszystkich metod włączonych w `config.yaml` i aktualizacja wykresu ECDF:
 ```bash
 python scripts/06_evaluate_depth.py
 ```
+Dodatkowe flagi: `--methods <m1> <m2> ...` (tylko wybrane metody) i `--cache-dir <folder>` (zapamiętuje wynik każdej metody, więc przerwaną ewaluację można wznowić; po zmianie map usuń zawartość folderu). Gdy któraś metoda (np. Depth Pro) ma mapy tylko dla podzbioru klatek, flaga `--common-frames` ocenia wszystkie metody wyłącznie na klatkach wspólnych dla wszystkich metod, które mają jakiekolwiek mapy, dzięki czemu porównanie jest uczciwe. Skrypt wypisuje wtedy liczbę klatek wspólnych i liczbę klatek każdej metody.
 
 ---
 
@@ -109,6 +131,48 @@ gdzie `(r, c)` to wiersz i kolumna piksela, `d` to głębia w metrach, a `f`, `c
 * Pomijane są piksele poza zakresem głębi `point_clouds.min_depth_m`–`max_depth_m` oraz czarne marginesy poza ROI (głębia 0).
 * Punkty są kolorowane wartościami RGB z lewego zdjęcia, a wynik zapisywany jest jako binarny `.ply` (do otwarcia np. w CloudCompare).
 * Domyślnie brany jest co 2. piksel (`pixel_step: 2`), co daje ok. 260 tys. punktów na klatkę.
+
+---
+
+## SGBM i liniowa korekcja skali
+
+**SGBM** (`scripts/03_sgbm.py`) liczy mapę paralaks z pary zdjęć stereo (`cv2.StereoSGBM`, typowe parametry z sekcji `sgbm` w `config.yaml`, do dostrojenia) w tym samym oknie ROI co sieci MDE. Paralaksę $p$ (w pikselach) przeliczamy na głębię wzorem z prezentacji:
+
+$$d = \frac{f \cdot B}{p}$$
+
+gdzie $f$ to ogniskowa [px], a $B$ to baza stereo [m] z pliku `camera_params`. Liczba przeszukiwanych paralaks wynika z `f·B / min_depth` (zaokrąglona do 16), a piksele bez dopasowania lub spoza zakresu `min_depth_m`–`max_depth_m` dostają głębię 0. SGBM jest więc metodą **półgęstą**: ma głębię tylko tam, gdzie dopasowanie jest pewne.
+
+**Korekcja skali** (`scripts/04_scale_correction.py`) używa SGBM jako głębi referencyjnej. Dla każdej sieci i klatki dopasowujemy model liniowy do pikseli, w których są obie głębie:
+
+$$d_{skoryg} = slope \cdot d_{MDE} + intercept$$
+
+* Dopasowanie jest odporne: start od stosunku median, potem odrzucanie punktów odstających (`|reszta| > inlier_k · σ`, σ z MAD) i regresja na reszcie punktów, więc błędne dopasowania SGBM nie psują współczynników.
+* Współczynniki liczone są **wyłącznie z SGBM**. Ground truth służy tylko do ewaluacji, bez wycieku danych.
+* Tryb `frame` (domyślny) liczy osobne współczynniki dla każdej klatki. Gdy klatka ma za mało wspólnych pikseli (`min_pixels`) albo za mały rozrzut głębi (`min_depth_spread_m`), używane są współczynniki całej sekwencji. Tryb `sequence` stosuje jedne współczynniki na sekwencję.
+* Wynik trafia do nowych metod `<metoda>_corr` (`unidepth_corr`, `depth_pro_corr`, `depth_anything_corr`), które `06_evaluate_depth.py` porównuje z surowymi sieciami na wspólnym wykresie ECDF.
+
+Uwaga do interpretacji wyników: SGBM ma głębię tylko w części pikseli, więc jego metryki w `metrics_summary.csv` liczone są na mniejszym zbiorze pikseli niż metryki sieci i nie należy porównywać ich wprost.
+
+Testy jednostkowe (sztuczna para stereo, odporne dopasowanie, odczyt parametrów kamery): `pip install pytest`, a potem `python -m pytest tests`.
+
+### Wyniki SGBM i korekcji skali (względem GT, 258 klatek)
+
+Współczynniki korekcji (`scope=frame`) liczone są wyłącznie względem SGBM; GT służy tylko do oceny. Krzywe ECDF wszystkich metod są na wykresie powyżej (`results/figures/ecdf_depth_error.png`).
+
+| Metoda | Klatki | Ważne piksele | MAE [m] | RMSE [m] | Mediana błędu [m] | AbsRel | $\delta < 1.25$ |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `unidepth` | 258 | 265 496 690 | 0,1800 | 0,2886 | 0,098 | 0,0709 | 93,76% |
+| **`unidepth_corr`** | 258 | 265 496 690 | **0,0463** | **0,0770** | 0,031 | 0,0189 | **99,82%** |
+| `depth_anything` | 258 | 265 496 690 | 2,1199 | 2,2171 | 1,987 | 0,8051 | 0,00% |
+| **`depth_anything_corr`** | 258 | 265 496 690 | **0,0628** | **0,0926** | 0,044 | 0,0252 | **99,82%** |
+| `sgbm` (część pikseli) | 258 | 102 905 124 | 0,0504 | 0,1173 | 0,018 | 0,0167 | 99,58% |
+
+Wnioski:
+
+1. **Liniowa korekcja skali względem SGBM bardzo poprawia sieci.** MAE UniDepth spada z `0,180 m` do `0,046 m` (ok. 74%), a Depth Anything z `2,12 m` do `0,063 m` (ok. 97%); mediana błędu Depth Anything z `1,99 m` do `4,4 cm`, a $\delta < 1.25$ rośnie z 0% do 99,8%. To potwierdza, że błąd Depth Anything wynika głównie ze skali (typowe `slope` ≈ 0,58–0,62, czyli zawyżenie ok. 1,7×), a nie z geometrii sceny. Dla UniDepth `slope` jest bliski 1 (0,86–1,00 w zależności od sekwencji), więc poprawa jest mniejsza, ale nadal wyraźna.
+2. **SGBM jest bardzo dokładny tam, gdzie ma dane** (mediana błędu `1,8 cm`), ale pokrywa tylko ok. 39% pikseli ocenianych dla sieci (brak dopasowania na teksturach jednorodnych i w lewym pasie obrazu bez odpowiednika w prawym zdjęciu). Skorygowane sieci dają głębię w każdym pikselu, mają niższe RMSE niż SGBM (`0,077 m` i `0,093 m` wobec `0,117 m`), a ich ogon rozkładu błędu jest lżejszy; SGBM jest lepszy w zakresie najmniejszych błędów (krzywe ECDF przecinają się przy ok. 6–7 cm dla `unidepth_corr`).
+3. **Uwaga do porównań:** metryki `sgbm` liczone są na mniejszym zbiorze pikseli niż metryki sieci, więc nie należy porównywać ich wprost. Skorygowane sieci są oceniane także w pikselach, w których SGBM nie ma głębi (tam korekcja jest ekstrapolacją dopasowanego modelu liniowego).
+4. Wyniki dla `depth_pro_corr` zostaną dodane po policzeniu korekcji dla pełnego zestawu map Depth Pro (surowy Depth Pro: patrz tabela wyżej).
 
 ---
 
