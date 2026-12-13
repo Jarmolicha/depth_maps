@@ -10,9 +10,11 @@ depth_maps/
 ├── config.yaml                  # Centralna konfiguracja ścieżek, ROI, modeli i ewaluacji
 ├── requirements.txt             # Zależności Pythona (bazowo CPU ONNX Runtime)
 ├── src/
-│   └── io_utils.py              # Wczytywanie YAML, parowanie timestampów, zapis/odczyt TIFF float32
+│   ├── io_utils.py              # Wczytywanie YAML, parowanie timestampów, zapis/odczyt TIFF float32
+│   └── geometry.py              # Parametry kamery, mapa głębi -> chmura punktów, zapis PLY
 ├── scripts/
 │   ├── 01_run_mde.py            # Inferencja modeli ONNX (UniDepth, Depth Pro, Depth Anything V2)
+│   ├── 02_point_clouds.py       # Generowanie chmur punktów (.ply) z map głębi
 │   └── 06_evaluate_depth.py     # Ewaluacja względem GT i generowanie wykresu ECDF
 ├── results/
 │   ├── metrics_summary.csv      # Zbiorcza tabela metryk
@@ -20,7 +22,7 @@ depth_maps/
 │       └── ecdf_depth_error.png # Wykres ECDF błędu głębi
 ├── data/                        # [poza Git] Obrazy stereo, pozy, GT depth, chmura GT, camera_params.yaml
 ├── models/                      # [poza Git] Pliki wag .onnx
-└── outputs/                     # [poza Git] Wygenerowane mapy głębi (.tiff, float32 w metrach)
+└── outputs/                     # [poza Git] Mapy głębi (.tiff, float32 w metrach) i chmury punktów (.ply)
 ```
 
 ---
@@ -58,6 +60,13 @@ python scripts/01_run_mde.py --model depth_pro
 python scripts/01_run_mde.py --model depth_anything
 ```
 
+Generowanie chmur punktów z map głębi wybranej metody (wynik w `outputs/point_clouds/<metoda>/<sekwencja>/*.ply`):
+```bash
+python scripts/02_point_clouds.py --method unidepth
+python scripts/02_point_clouds.py --method depth_pro --seq 2026_04_07-14_05_46 --limit 5
+```
+Przydatne flagi: `--frame-step N` (co N-ta klatka), `--pixel-step N` (rozrzedzenie chmury), `--no-color`. Parametry kamery są czytane z pliku wskazanego w `paths.camera_params`; w razie potrzeby można je podać ręcznie: `--fx --fy --cx --cy`.
+
 Ewaluacja wszystkich metod włączonych w `config.yaml` i aktualizacja wykresu ECDF:
 ```bash
 python scripts/06_evaluate_depth.py
@@ -86,6 +95,20 @@ Pełne zestawienie znajduje się w pliku [`results/metrics_summary.csv`](results
    * **UniDepth V2** osiąga najlepszą dokładność metryczną bez żadnej kalibracji zewnętrznej (połowa pikseli poniżej `9,8 cm` błędu, ponad 82% poniżej `30 cm`), ponieważ wewnętrznie estymuje parametry kamery.
    * **Depth Pro** poprawnie zachowuje skalę metryczną (ok. 66% pikseli poniżej `30 cm`, $\delta < 1.25 = 89,01\%$), wykazując jedynie niewielkie systematyczne przesunięcie skali względem kamery szerokokątnej SLAM.
    * **Depth Anything V2 (`vitl_indoor`)** bardzo dokładnie odwzorowuje geometrię sceny (korelacja liniowa z GT na poziomie `r > 0,995`), ale z uwagi na różnicę kąta widzenia (FOV) kamery SLAM względem zbioru treningowego systematycznie zawyża odległości (~1,77×). Wstępne testy dopasowania liniowego potwierdzają, że po korekcji skali (`slope * depth + intercept`) zarówno Depth Pro, jak i Depth Anything osiągają błędy rzędu kilku centymetrów — co bezpośrednio uzasadnia wdrożenie liniowej korekcji skali za pomocą SGBM.
+
+---
+
+## Chmury punktów
+
+Skrypt `scripts/02_point_clouds.py` przelicza każdą mapę głębi na chmurę punktów w układzie kamery (X w prawo, Y w dół, Z wzdłuż osi optycznej), zgodnie z zależnościami z prezentacji:
+
+$$X = \frac{x \cdot d}{f_x}, \quad Y = \frac{y \cdot d}{f_y}, \quad Z = d, \qquad x = c - c_x, \quad y = r - c_y$$
+
+gdzie `(r, c)` to wiersz i kolumna piksela, `d` to głębia w metrach, a `f`, `c_x`, `c_y` pochodzą z pliku parametrów kamery (gdy brak punktu głównego, przyjmowany jest środek obrazu: `x = c − W/2 + 0.5`).
+
+* Pomijane są piksele poza zakresem głębi `point_clouds.min_depth_m`–`max_depth_m` oraz czarne marginesy poza ROI (głębia 0).
+* Punkty są kolorowane wartościami RGB z lewego zdjęcia, a wynik zapisywany jest jako binarny `.ply` (do otwarcia np. w CloudCompare).
+* Domyślnie brany jest co 2. piksel (`pixel_step: 2`), co daje ok. 260 tys. punktów na klatkę.
 
 ---
 
