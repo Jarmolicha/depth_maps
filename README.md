@@ -2,36 +2,32 @@
 
 Projekt realizowany w ramach przedmiotu akademickiego, obejmujący generowanie i ewaluację map głębi z pojedynczych obrazów (MDE – *Monocular Depth Estimation*) dla danych z mobilnego systemu SLAM oraz rekonstrukcję sceny 3D.
 
-**Spis treści:** [Cel i zakres](#cel-i-zakres-projektu) · [Schemat](#schemat-przetwarzania) · [Wyniki](#wyniki-ewaluacji-względem-gt-258-klatek) · [Wizualizacje](#wizualizacje) · [Struktura repo](#struktura-repozytorium) · [Instalacja i uruchomienie](#instalacja-i-uruchomienie) · [Opis metod](#opis-metod) · [Ograniczenia](#ograniczenia-i-dalsze-kroki)
+**Spis treści:** [Wstęp](#wstęp) · [Wyniki](#wyniki-ewaluacji-względem-gt-258-klatek) · [Wizualizacje](#wizualizacje) · [Struktura repo](#struktura-repozytorium) · [Instalacja i uruchomienie](#instalacja-i-uruchomienie) · [Opis metod](#opis-metod) · [Wnioski końcowe](#wnioski-końcowe)
 
 ---
 
-## Cel i zakres projektu
+## Wstęp
 
-Porównujemy kilka metod estymacji głębi dla obrazów ze stereokamery i oceniamy je względem referencyjnych map głębi (GT):
+**Cel projektu.** Sprawdzamy, jak dokładnie sieci MDE (UniDepth V2, Depth Pro, Depth Anything V2, Metric3D) odtwarzają metryczną głębię z pojedynczego zdjęcia kamery mobilnego systemu SLAM oraz czy prosta liniowa korekcja skali oparta na stereowizji (SGBM) zbliża ich wyniki do ground truth.
 
-* **4 sieci MDE** (modele ONNX, ONNX Runtime): UniDepth V2, Depth Pro, Depth Anything V2 (`vitl_indoor_dynamic`) oraz Metric3D (ConvNeXt large),
-* **SGBM** (OpenCV) – głębia z pary stereo, używana jako referencja skali,
-* **liniowa korekcja skali** map z sieci względem SGBM (bez użycia GT),
-* **ewaluacja względem GT**: MAE, RMSE, mediana błędu, AbsRel, $\delta < 1.25$ oraz wykres ECDF błędu,
-* **chmury punktów** generowane z map głębi oraz kolorowe wizualizacje porównawcze.
+**Dane.** Cztery sekwencje z jednej sceny, łącznie 258 klatek: zrektyfikowane pary stereo (`left_` / `right_`), parametry kamery (ogniskowa, punkt główny, baza stereo), pozy kamery, referencyjne mapy głębi GT oraz chmura punktów GT (`.las`). Ocena obejmuje obszar ROI bez czarnych marginesów po rektyfikacji i zakres głębi 0,4–7 m.
 
-**Dane:** 4 sekwencje (`2026_04_07-14_05_46`, `2026_04_07-14_24_22`, `2026_04_07-14_24_55`, `2026_04_07-14_27_44`), łącznie **258 klatek** (61 / 51 / 62 / 84). Obrazy stereo po rektyfikacji mają rozmiar 1280×960 px (ogniskowa ok. 556,3 px, baza stereo ok. 0,304 m). Referencją są mapy głębi GT (float32, w metrach), dopasowywane do klatek po znaczniku czasu. Wszystkie metody liczone są w tym samym oknie ROI (`rows=[34, 918]`, `cols=[88, 1270]`), bo obrazy po rektyfikacji mają czarne marginesy.
+**Pipeline.** Lewe zdjęcie trafia do sieci MDE, a cała para stereo do SGBM, który daje półgęstą, ale dokładną głębię metryczną. Na pikselach wspólnych z SGBM dopasowujemy dla każdej sieci i klatki model `slope · d + intercept` i otrzymujemy skorygowane mapy `<metoda>_corr`; ground truth nie bierze udziału w korekcji. Mapy surowe, skorygowane i SGBM porównujemy z GT (MAE, RMSE, mediana błędu, AbsRel, δ < 1.25, wykres ECDF). Na końcu każdą mapę głębi można zamienić na kolorową chmurę punktów `.ply`.
 
----
-
-## Schemat przetwarzania
-
-```text
-obrazy lewe  ──► 01_run_mde.py ──────────► mapy MDE: unidepth, depth_pro, depth_anything, metric3d
-obrazy L + R ──► 03_sgbm.py ─────────────► mapa SGBM (półgęsta; referencja skali)
-MDE + SGBM   ──► 04_scale_correction.py ─► mapy skorygowane: <metoda>_corr
-mapy + GT    ──► 06_evaluate_depth.py ───► metryki i wykres ECDF (results/)
-mapy         ──► 02_point_clouds.py ─────► chmury punktów .ply
-mapy (+ GT)  ──► 07_compare_depth_maps.py► kolorowe plansze porównawcze
+```mermaid
+flowchart LR
+    A["Para stereo<br/>left_ / right_"] -->|lewe zdjęcie| B["Sieci MDE<br/>UniDepth, Depth Pro,<br/>Depth Anything, Metric3D"]
+    A -->|lewe + prawe| C["SGBM<br/>d = f·B / p"]
+    B --> D["Korekcja skali<br/>slope·d + intercept"]
+    C -->|referencja skali| D
+    B --> E["Ewaluacja względem GT<br/>MAE, RMSE, AbsRel, ECDF"]
+    C --> E
+    D --> E
+    B --> F["Chmury punktów .ply"]
+    D --> F
 ```
 
-Wszystkie mapy zapisywane są jako 32-bitowe `.tiff` w metrach w `outputs/depth_maps/<metoda>/<sekwencja>/`.
+**Szczegóły danych.** Sekwencje: `2026_04_07-14_05_46`, `2026_04_07-14_24_22`, `2026_04_07-14_24_55`, `2026_04_07-14_27_44` (odpowiednio 61 / 51 / 62 / 84 klatki). Zrektyfikowane obrazy mają rozmiar 1280×960 px (ogniskowa ok. 556,3 px, baza stereo ok. 0,304 m), a referencyjne mapy głębi GT (float32, w metrach) są dopasowywane do klatek po znaczniku czasu. Wszystkie metody liczone są w tym samym oknie ROI (`rows=[34, 918]`, `cols=[88, 1270]`), bo obrazy po rektyfikacji mają czarne marginesy. Mapy głębi zapisywane są jako 32-bitowe `.tiff` w metrach w `outputs/depth_maps/<metoda>/<sekwencja>/`.
 
 ---
 
@@ -64,7 +60,7 @@ Pełne zestawienie: [`results/metrics_summary.csv`](results/metrics_summary.csv)
 3. **SGBM jest bardzo dokładny tam, gdzie ma dane** (mediana błędu `1,8 cm`), ale jest metodą półgęstą. Skorygowane sieci dają głębię w każdym pikselu.
 4. Współczynniki korekcji liczone są **wyłącznie z SGBM**; GT służy tylko do oceny (bez wycieku danych).
 
-Szczegółowe omówienie: [surowe modele MDE](#surowe-modele-mde--wnioski) oraz [SGBM i korekcja skali](#sgbm-i-liniowa-korekcja-skali).
+Szczegółowe omówienie: [surowe modele MDE](#surowe-modele-mde--wnioski), [SGBM i korekcja skali](#sgbm-i-liniowa-korekcja-skali) oraz [Wnioski końcowe](#wnioski-końcowe).
 
 ---
 
@@ -259,16 +255,6 @@ gdzie `(r, c)` to wiersz i kolumna piksela, `d` to głębia w metrach, a `f`, `c
 
 ---
 
-## Ograniczenia i dalsze kroki
-
-* **Jedna scena i niewielki zbiór:** dane to 4 sekwencje (258 klatek) z jednego wnętrza, więc wyniki nie muszą uogólniać się na inne środowiska.
-* **Zakres oceny:** metryki liczone są w oknie ROI i w zakresie głębi `0,4–7,0 m` (`config.yaml`).
-* **SGBM jest półgęsty** (ok. 39% pikseli), a korekcja skali jest liniowa, więc nie modeluje błędów nieliniowych (np. zależnych od odległości).
-* **Depth Pro** jest bardzo wolny na CPU (ok. 75 s na klatkę), a na starszych kartach NVIDIA (Pascal) nie uruchomił się na GPU.
-* **Niezrealizowane lub niedokończone:** metryki Metric3D względem GT (brak w tabeli wyników), rekonstrukcja TSDF (sekcja `tsdf` w `config.yaml` jest przygotowana, ale nie ma skryptu) oraz porównanie chmur punktów (C2C).
-
----
-
 ## Dodatkowe uwagi
 
 * Wszystkie ścieżki, nazwy sekwencji oraz współrzędne ROI należy pobierać z `config.yaml` (za pomocą funkcji z `src/io_utils.py`).
@@ -277,3 +263,30 @@ gdzie `(r, c)` to wiersz i kolumna piksela, `d` to głębia w metrach, a `f`, `c
   outputs/depth_maps/<nazwa_metody>/<sekwencja>/left_<timestamp>.tiff
   ```
 * Po dodaniu `<nazwa_metody>` do listy `evaluation.methods` w `config.yaml` skrypt `scripts/06_evaluate_depth.py` automatycznie przeliczy metryki i dorysuje nową krzywą na wspólnym wykresie ECDF.
+
+---
+
+## Wnioski końcowe
+
+**Najlepsza sieć przed korekcją: UniDepth V2.** Bez żadnej kalibracji osiąga MAE `0,180 m` i $\delta < 1.25 = 93,76\%$, czyli jako jedyna daje głębię metryczną nadającą się do użycia od razu. Depth Pro jest drugi (MAE `0,312 m`, 89,01%). Depth Anything V2 ma poprawny kształt sceny, ale zawyża odległości ok. 1,7×, więc bez korekcji jego wynik metryczny jest bezużyteczny (MAE `2,12 m`, 0%).
+
+**Najlepsza sieć po korekcji: nadal UniDepth V2.** `unidepth_corr` ma MAE `4,6 cm`, RMSE `7,7 cm` i $\delta < 1.25 = 99,82\%$. Depth Anything awansuje z ostatniego miejsca na drugie (`6,3 cm`), a Depth Pro jest trzeci (`6,9 cm`). Po korekcji różnice między sieciami spadają z rzędu metrów do 2–3 cm, więc o jakości wyniku bardziej decyduje sama korekcja skali niż wybór sieci. Liczy się przede wszystkim poprawna geometria względna, a skalę można odzyskać ze stereo.
+
+**Rola SGBM.** SGBM nie jest tu wynikiem końcowym, tylko źródłem skali metrycznej niezależnym od GT. Tam, gdzie znajduje dopasowanie, jest bardzo dokładny (mediana błędu `1,8 cm`), ale pokrywa tylko ok. 39% ocenianych pikseli. Połączenie obu metod daje gęstą mapę głębi w każdym pikselu, a `unidepth_corr` i `depth_anything_corr` mają nawet niższe RMSE niż sam SGBM (`0,077 m` i `0,093 m` wobec `0,117 m`).
+
+**Metric3D.** *Do uzupełnienia po dodaniu wyników Metric3D do ewaluacji: miejsce w rankingu przed i po korekcji oraz wartości MAE / $\delta < 1.25$.*
+<!-- TODO: uzupełnić po dodaniu metric3d i metric3d_corr do tabel i metrics_summary.csv -->
+
+**Ograniczenia.**
+* **SGBM jest półgęsty.** Współczynniki korekcji pochodzą z ok. 39% pikseli (brak dopasowań na jednorodnych teksturach i w lewym pasie obrazu), a w pozostałych pikselach korekcja jest ekstrapolacją. Gdy klatka ma za mało wspólnych pikseli, używane są współczynniki całej sekwencji.
+* **Mały i jednorodny zbiór danych.** 258 klatek z 4 sekwencji jednej sceny nie pozwala ocenić, jak wyniki przeniosą się na inne otoczenie, oświetlenie czy zakres głębi (tu 0,4–7 m).
+* **Korekcja jest tylko liniowa i globalna dla klatki.** Usuwa błąd skali, ale nie lokalne błędy sieci (krawędzie obiektów, powierzchnie odbijające, dalekie tło).
+* **Porównanie z SGBM nie jest wprost.** Metryki SGBM liczone są na mniejszym zbiorze pikseli niż metryki sieci.
+* **Koszt obliczeniowy.** Depth Pro na CPU potrzebuje ok. 75 s i 11 GB RAM na klatkę.
+
+**Co dalej.**
+* Dodać Metric3D (surowy i `metric3d_corr`) do ewaluacji i tabel.
+* Ważyć piksele SGBM pewnością dopasowania i sprawdzić korekcję nieliniową lub lokalną (np. osobne współczynniki dla regionów obrazu).
+* Fuzja SGBM + MDE: głębia SGBM tam, gdzie jest, a skorygowana sieć w pozostałych pikselach.
+* Złożyć chmury z wielu klatek przy użyciu poz (np. TSDF, sekcja `tsdf` w `config.yaml`) i porównać je ilościowo z chmurą GT (`.las`), np. odległością C2C w CloudCompare.
+* Przetestować pipeline na innych scenach i dostroić parametry SGBM (np. tryb `hh`).
