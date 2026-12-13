@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 from tqdm import tqdm
+import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -16,10 +17,60 @@ from src.io_utils import get_left_images, load_config, save_depth_map
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
+METRIC3D_CANONICAL_FOCAL = 1000.0
+
+
+def load_fx_from_yaml(cam_path: Path) -> float:
+    with open(cam_path, "r", encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    for key in ("Camera1.fx", "fx", "Camera2.fx"):
+        if key in data and data[key] is not None:
+            return float(data[key])
+    raise KeyError(f"Nie znaleziono Camera1.fx w {cam_path}")
+
+
+def preprocess_metric3d(img_rgb: np.ndarray, input_meta) -> tuple[np.ndarray, dict]:
+    shape = input_meta.shape
+    if len(shape) == 4 and isinstance(shape[2], int) and isinstance(shape[3], int):
+        target_h, target_w = shape[2], shape[3]
+    else:
+        target_h, target_w = 544, 1216
+
+    src_h, src_w = img_rgb.shape[:2]
+    scale = min(target_h / src_h, target_w / src_w)
+    resized_w = max(1, int(round(src_w * scale)))
+    resized_h = max(1, int(round(src_h * scale)))
+
+    resized = cv2.resize(img_rgb, (resized_w, resized_h), interpolation=cv2.INTER_CUBIC)
+    padded = cv2.copyMakeBorder(
+        resized,
+        top=0,
+        bottom=target_h - resized_h,
+        left=0,
+        right=target_w - resized_w,
+        borderType=cv2.BORDER_CONSTANT,
+        value=(0, 0, 0),
+    )
+
+    arr = padded.astype(np.float32) / 255.0
+    arr = (arr - IMAGENET_MEAN) / IMAGENET_STD
+    tensor = arr.transpose(2, 0, 1)[None, ...]
+    if "float16" in input_meta.type:
+        tensor = tensor.astype(np.float16)
+
+    meta = {
+        "scale": scale,
+        "resized_h": resized_h,
+        "resized_w": resized_w,
+        "target_h": target_h,
+        "target_w": target_w,
+    }
+    return tensor, meta
+
 
 def preprocess(img_rgb: np.ndarray, model_key: str, input_meta) -> np.ndarray:
     name = model_key.lower()
-    shape = input_meta.shape  # zwykle [batch, 3, H, W]
+    shape = input_meta.shape
 
     if "depth_pro" in name:
         target_h, target_w = 1536, 1536
@@ -82,6 +133,13 @@ def main() -> None:
     else:
         providers = ["CPUExecutionProvider"]
 
+    metric3d_fx = None
+    if args.model.lower() == "metric3d":
+        cam_path = Path(cfg["paths"]["camera_params"])
+        if not cam_path.exists():
+            raise FileNotFoundError(f"Brak pliku kamery: {cam_path}")
+        metric3d_fx = load_fx_from_yaml(cam_path)
+
     session = ort.InferenceSession(str(model_path), providers=providers)
     input_meta = session.get_inputs()[0]
     outputs = session.get_outputs()
@@ -128,13 +186,27 @@ def main() -> None:
                 r0, r1, c0, c1 = 0, orig_h, 0, orig_w
                 crop_rgb = img_rgb
 
-            tensor = preprocess(crop_rgb, args.model, input_meta)
-            raw_out = session.run(None, {input_meta.name: tensor})[depth_out_idx]
-            depth_roi = extract_depth_2d(raw_out, args.model)
+            if args.model.lower() == "metric3d":
+                tensor, m3d_meta = preprocess_metric3d(crop_rgb, input_meta)
+                raw_out = session.run(None, {input_meta.name: tensor})[depth_out_idx]
+                depth_pred = extract_depth_2d(raw_out, args.model)
 
-            roi_h, roi_w = crop_rgb.shape[:2]
-            if depth_roi.shape != (roi_h, roi_w):
-                depth_roi = cv2.resize(depth_roi, (roi_w, roi_h), interpolation=cv2.INTER_LINEAR)
+                th, tw = m3d_meta["target_h"], m3d_meta["target_w"]
+                if depth_pred.shape != (th, tw):
+                    depth_pred = cv2.resize(depth_pred, (tw, th), interpolation=cv2.INTER_LINEAR)
+
+                depth_unpadded = depth_pred[: m3d_meta["resized_h"], : m3d_meta["resized_w"]]
+                roi_h, roi_w = crop_rgb.shape[:2]
+                depth_roi = cv2.resize(depth_unpadded, (roi_w, roi_h), interpolation=cv2.INTER_LINEAR)
+                depth_roi = depth_roi * ((metric3d_fx * m3d_meta["scale"]) / METRIC3D_CANONICAL_FOCAL)
+            else:
+                tensor = preprocess(crop_rgb, args.model, input_meta)
+                raw_out = session.run(None, {input_meta.name: tensor})[depth_out_idx]
+                depth_roi = extract_depth_2d(raw_out, args.model)
+
+                roi_h, roi_w = crop_rgb.shape[:2]
+                if depth_roi.shape != (roi_h, roi_w):
+                    depth_roi = cv2.resize(depth_roi, (roi_w, roi_h), interpolation=cv2.INTER_LINEAR)
 
             depth_full = np.zeros((orig_h, orig_w), dtype=np.float32)
             depth_full[r0:r1, c0:c1] = depth_roi
