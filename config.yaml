@@ -52,6 +52,13 @@ evaluation:
     - "sgbm"
     - "unidepth_corrected"
 
+# Parametry generowania chmur punktów (scripts/02_point_clouds.py)
+point_clouds:
+  min_depth_m: 0.4
+  max_depth_m: 7.0
+  frame_step: 1      # co która klatka
+  pixel_step: 2      # co który piksel (2 = 4x mniej punktów)
+
 # Parametry TSDF
 tsdf:
   depth_scale: 1.0
