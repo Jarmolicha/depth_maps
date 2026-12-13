@@ -50,7 +50,9 @@ evaluation:
     - "depth_pro"
     - "depth_anything"
     - "sgbm"
-    - "unidepth_corrected"
+    - "unidepth_corr"
+    - "depth_pro_corr"
+    - "depth_anything_corr"
 
 # Parametry generowania chmur punktów (scripts/02_point_clouds.py)
 point_clouds:
@@ -58,6 +60,34 @@ point_clouds:
   max_depth_m: 7.0
   frame_step: 1      # co która klatka
   pixel_step: 2      # co który piksel (2 = 4x mniej punktów)
+
+# Parametry SGBM (scripts/03_sgbm.py) - typowe wartości dla StereoSGBM, do dostrojenia
+sgbm:
+  mode: "sgbm_3way"       # sgbm | sgbm_3way (szybszy) | hh | hh4 (wolniejsze, dokładniejsze)
+  min_disparity: 0
+  num_disparities: "auto" # "auto" = z fx*baza/min_depth (max max_num_disparities) albo liczba podzielna przez 16
+  max_num_disparities: 256
+  block_size: 3
+  p1_factor: 8            # P1 = p1_factor * block_size^2
+  p2_factor: 64           # P2 = p2_factor * block_size^2
+  disp12_max_diff: 1
+  pre_filter_cap: 31
+  uniqueness_ratio: 30
+  speckle_window_size: 150
+  speckle_range: 1
+  baseline_m: null        # baza stereo [m]; null = z pliku YAML kamery
+  doffs_px: null          # cx_lewa - cx_prawa [px]; null = z pliku YAML (albo 0)
+
+# Liniowa korekcja skali map z sieci na podstawie SGBM (scripts/04_scale_correction.py)
+scale_correction:
+  reference: "sgbm"
+  methods: ["unidepth", "depth_pro", "depth_anything"]
+  scope: "frame"          # frame = współczynniki dla każdej klatki, sequence = jedne na całą sekwencję
+  suffix: "corr"          # wynik: <metoda>_corr w outputs/depth_maps
+  min_pixels: 5000        # minimum wspólnych pikseli, by dopasować klatkę (inaczej bierze współczynniki sekwencji)
+  min_depth_spread_m: 1.0 # minimalny rozrzut głębi (5.-95. percentyl) w klatce; mniejszy = współczynniki sekwencji
+  inlier_k: 2.5           # odrzucanie odstających punktów: |reszta| > k * sigma
+  max_fit_samples: 50000  # losowa próbka pikseli z klatki do dopasowania
 
 # Parametry TSDF
 tsdf:
